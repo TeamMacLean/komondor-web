@@ -8,6 +8,12 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: ["./tests/setup.js"],
+    // Kill fork workers whose parent has gone, so they can't run away with memory.
+    poolOptions: {
+      forks: {
+        execArgv: ["--require", resolve(__dirname, "./tests/orphan-guard.cjs")],
+      },
+    },
     include: [
       "tests/unit/**/*.{test,spec}.{js,ts}",
       "tests/components/**/*.{test,spec}.{js,ts}",
