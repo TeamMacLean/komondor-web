@@ -1,5 +1,6 @@
 import { createLocalVue, mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import FeatureAnnouncement from "~/components/home/FeatureAnnouncement.vue";
 import Home from "~/components/home/Home.vue";
 
 // Registered on the Vue instance rather than per mount so the StorageBadge
@@ -93,5 +94,34 @@ describe("Home sidebar", () => {
         .find(".storage-key")
         .exists()
     ).toBe(false);
+  });
+});
+
+describe("Home announcements", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const shownTitles = (wrapper) =>
+    wrapper
+      .findAllComponents(FeatureAnnouncement)
+      .wrappers.map((w) => w.props("announcement").title);
+
+  it("shows the current announcements above the news", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    const wrapper = mountHome([]);
+    expect(shownTitles(wrapper)).toEqual([
+      "New Project Expiry features (December 2026)",
+    ]);
+    expect(wrapper.text()).not.toContain("Bulk Upload");
+  });
+
+  it("shows nothing, not even the wrapper, once they have all expired", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-06-02T12:00:00Z"));
+    const wrapper = mountHome([]);
+    expect(shownTitles(wrapper)).toEqual([]);
+    expect(wrapper.find(".announcements").exists()).toBe(false);
   });
 });

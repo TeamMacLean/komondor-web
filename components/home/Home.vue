@@ -139,13 +139,13 @@
             </div>
           </div>
 
-          <b-message type="is-info" has-icon class="mb-6">
-            <strong>New Bulk Upload Feature:</strong> Power users can now enter
-            multiple projects, samples, and runs using a single CSV file. If you
-            are interested in beta testing this feature, please contact George
-            for more info. Once this has been tested more thoroughly, it will be
-            released to more users publicly.
-          </b-message>
+          <div v-if="currentAnnouncements.length" class="announcements mb-6">
+            <FeatureAnnouncement
+              v-for="announcement in currentAnnouncements"
+              :key="announcement.id"
+              :announcement="announcement"
+            />
+          </div>
 
           <div class="container">
             <h3 class="title is-4 mb-4">
@@ -174,13 +174,16 @@
 
 <script>
 import { mapState } from "vuex";
+import FeatureAnnouncement from "./FeatureAnnouncement.vue";
 import NewsCard from "./NewsCard.vue";
 import StorageBadge from "~/components/storage/StorageBadge.vue";
 import { isEnaAdmin } from "~/utils/adminUsers";
+import { activeAnnouncements } from "~/utils/announcements";
 import { storageIndicator } from "~/utils/storageState";
 
 export default {
   components: {
+    FeatureAnnouncement,
     NewsCard,
     StorageBadge,
   },
@@ -191,6 +194,8 @@ export default {
       showingAll: false,
       defaultProjectCount: 15,
       maxNewsCount: 10,
+      // Worked out once per visit to the homepage, not live.
+      currentAnnouncements: activeAnnouncements(),
     };
   },
   computed: {
