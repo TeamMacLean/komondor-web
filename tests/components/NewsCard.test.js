@@ -1,5 +1,5 @@
 // Component test for NewsCard.vue
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import NewsCard from "~/components/home/NewsCard.vue";
 
@@ -151,18 +151,48 @@ describe("NewsCard.vue", () => {
     expect(bodyText).not.toContain("...");
   });
 
-  it("should display human readable date for recent news", () => {
-    wrapper = mount(NewsCard, {
-      propsData: {
-        news: mockNews,
-      },
-      stubs: {
-        "nuxt-link": true,
-        "b-icon": true,
-      },
+  describe("date label", () => {
+    afterEach(() => {
+      vi.useRealTimers();
     });
 
-    expect(wrapper.vm.getDateInfo).toBe("2 months ago");
+    const mountAt = (now, news) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(now));
+      return mount(NewsCard, {
+        propsData: { news },
+        stubs: { "nuxt-link": true, "b-icon": true },
+      });
+    };
+
+    it("shows the previous calendar day as Yesterday, not Today", () => {
+      // Run AcPd_A_L24_1_r1, viewed 15 hours after it was created.
+      wrapper = mountAt("2026-12-02T09:49:04Z", {
+        ...mockNews,
+        type: "run",
+        date: "2026-12-01T18:29:50.927Z",
+        dateHuman: "Today at 6:29 PM",
+      });
+
+      expect(wrapper.vm.getDateInfo).toBe("Yesterday at 6:29 PM");
+      expect(wrapper.text()).toContain("Yesterday at 6:29 PM");
+      expect(wrapper.text()).not.toContain("Today");
+    });
+
+    it("shows a same-day item as Today", () => {
+      wrapper = mountAt("2026-12-02T09:49:04Z", {
+        ...mockNews,
+        date: "2026-12-02T08:15:00.000Z",
+      });
+
+      expect(wrapper.vm.getDateInfo).toBe("Today at 8:15 AM");
+    });
+
+    it("shows an older item as a full date", () => {
+      wrapper = mountAt("2026-12-02T09:49:04Z", mockNews);
+
+      expect(wrapper.vm.getDateInfo).toBe("Jan 1, 2024 at 12:00 AM");
+    });
   });
 
   it("should display migration message for old news", () => {

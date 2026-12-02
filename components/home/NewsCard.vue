@@ -52,6 +52,8 @@
 </template>
 
 <script>
+import { formatNewsDate } from "~/utils/newsDate";
+
 export default {
   props: {
     news: {
@@ -83,8 +85,10 @@ export default {
       //   ].sort((a, b) => (a.timestamp > b.timestamp) ? -1 : 1).map(obj => obj.name)
       // );
 
+      // Built here from `date` rather than the API's `dateHuman`, which counts
+      // elapsed 24-hour periods in the API host's timezone; see utils/newsDate.
       if (newsDate > this.komondorEntryStartTime) {
-        return this.news.dateHuman;
+        return formatNewsDate(this.news.date);
       } else {
         return "(migrated from old database)";
       }
