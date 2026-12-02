@@ -271,6 +271,8 @@
         </p>
         <Uploader
           ref="additionalUploader"
+          additional-files
+          reads-location-hint="Raw reads and their MD5 checksums go in Step 1 above."
           @upload-status-change="handleAdditionalUploadStatusChange"
         />
         <CollapsibleUploaderHelp />

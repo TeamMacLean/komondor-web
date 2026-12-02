@@ -132,7 +132,7 @@
             label="Additional files"
             message="Upload any documentation specific to this sample."
           >
-            <Uploader ref="additionalUploader" />
+            <Uploader ref="additionalUploader" additional-files />
           </b-field>
           <CollapsibleUploaderHelp />
         </template>

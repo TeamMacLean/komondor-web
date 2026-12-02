@@ -82,7 +82,7 @@
           label="Additional files"
           message="Upload documentation from the sequencing provider here. Do NOT upload raw sequence files. Do not click 'Done' when finished, it will cancel your upload instead."
         >
-          <Uploader ref="additionalUploader" />
+          <Uploader ref="additionalUploader" additional-files />
         </b-field>
         <CollapsibleUploaderHelp />
 

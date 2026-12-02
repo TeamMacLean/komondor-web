@@ -43,8 +43,30 @@
       Please select a library type above before uploading files.
     </div>
 
-    <!-- Uppy Dashboard (hidden when confirmed or disabled) -->
-    <div v-show="!confirmed && !disabled" :class="uppyId"></div>
+    <!--
+      Additional files gate. First-time users took the big drop zone for the
+      place raw reads go, so it stays hidden until they say they know it isn't.
+    -->
+    <div
+      v-if="additionalFiles && !confirmed"
+      class="notification is-warning is-light mb-4"
+    >
+      <label class="checkbox">
+        <input
+          v-model="additionalFilesAcknowledged"
+          type="checkbox"
+          data-testid="additional-files-acknowledgement"
+          :disabled="additionalFilesAcknowledged"
+        />
+        I understand this is <strong>not</strong> for raw sequencing files or
+        their MD5 checksums. It is only for documentation, such as a README
+        <code>.txt</code>, a sample sheet or a sequencing provider's report.
+      </label>
+      <p class="is-size-7 mt-2">{{ readsLocationHint }}</p>
+    </div>
+
+    <!-- Uppy Dashboard (hidden when confirmed, disabled or not yet acknowledged) -->
+    <div v-show="showDashboard" :class="uppyId"></div>
 
     <div
       v-if="fileCountError && !confirmed"
@@ -99,6 +121,11 @@ import Tus from "@uppy/tus";
 import ThumbnailGenerator from "@uppy/thumbnail-generator";
 import { v4 as uuidv4 } from "uuid";
 import { CHECKSUM_EXTENSIONS } from "~/utils/constants";
+import {
+  TUS_RETRY_DELAYS,
+  shouldRetryTusError,
+  isQuotaFullError,
+} from "~/utils/tusRetry";
 
 /**
  * Uppy lifecycle tracing.
@@ -138,6 +165,20 @@ export default {
       type: Boolean,
       default: false,
     },
+    /**
+     * Marks this as an "Additional files" uploader: the drop zone is hidden
+     * behind an acknowledgement that it is not for reads, and is shorter.
+     */
+    additionalFiles: {
+      type: Boolean,
+      default: false,
+    },
+    /** Where the reads go instead, shown under the acknowledgement. */
+    readsLocationHint: {
+      type: String,
+      default:
+        "Raw reads and their MD5 checksums are uploaded with each run, in Step 1 of the run form.",
+    },
   },
   data() {
     return {
@@ -147,9 +188,14 @@ export default {
       fileCountError: null,
       confirmed: false,
       confirmedFiles: [],
+      additionalFilesAcknowledged: false,
     };
   },
   computed: {
+    showDashboard() {
+      if (this.confirmed || this.disabled) return false;
+      return !this.additionalFiles || this.additionalFilesAcknowledged;
+    },
     readExtensions() {
       const libraryTypes = JSON.parse(
         JSON.stringify(this.$nuxt.context.store.state.libraryTypes)
@@ -310,15 +356,22 @@ export default {
           showProgressDetails: true,
           browserBackButtonClose: true,
           showLinkToFileUploadResult: false,
-          height: 400,
+          // Additional files are optional and few: 40% shorter than the reads
+          // drop zone, so it does not read as the main upload area.
+          height: this.additionalFiles ? 240 : 400,
           width: 400,
           hideAfterFinish: true,
         })
         .use(Tus, {
           endpoint: this.API_URL + "/uploads",
           resume: true,
-          limit: 10,
-          retryDelays: [0, 1000, 3000, 5000],
+          // Per uploader. The API allows each user 10 uploads in flight, and
+          // the run form has two uploaders, so 10 each let one page exceed it.
+          // Three parallel streams already fill a link; more only queue
+          // behind the browser's per-host connection limit.
+          limit: 3,
+          retryDelays: TUS_RETRY_DELAYS,
+          onShouldRetry: shouldRetryTusError,
           // The API requires authentication on every tus request (POST, HEAD,
           // PATCH, DELETE), so without this the upload endpoint returns 401.
           //
@@ -417,6 +470,15 @@ export default {
         traceUpload("upload error event! with file:", file);
         traceUpload("error message for this:", error);
         response && traceUpload("response obj", response);
+        if (isQuotaFullError(error)) {
+          this.$buefy.dialog.alert({
+            title: "Too many uploads in progress",
+            message:
+              "You already have the maximum number of uploads running, and none finished in the last few minutes. Let your other uploads finish (check for other open tabs), then retry this file.",
+            type: "is-warning",
+            hasIcon: false,
+          });
+        }
         this.notifyUploadStatusChange();
       });
 

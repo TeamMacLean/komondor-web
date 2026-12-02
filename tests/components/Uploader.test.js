@@ -920,4 +920,98 @@ describe("Uploader.vue", () => {
       expect(setHeader).not.toHaveBeenCalled();
     });
   });
+
+  describe("Additional files acknowledgement", () => {
+    // A first-time user dropped raw reads into the additional files drop zone.
+    // The zone now stays hidden until the user confirms it is not for reads.
+    const dashboard = (w) => w.find(".uppy-test-uuid");
+    const dashboardOptions = () => {
+      const call = mockUse.mock.calls.find(
+        (args) => args[1] && typeof args[1].height === "number"
+      );
+      return call && call[1];
+    };
+
+    it("hides the drop zone until the acknowledgement is ticked", async () => {
+      wrapper = createWrapper({ additionalFiles: true });
+
+      const box = wrapper.find(
+        '[data-testid="additional-files-acknowledgement"]'
+      );
+      expect(box.exists()).toBe(true);
+      expect(wrapper.text()).toContain("not for raw sequencing files");
+      expect(dashboard(wrapper).element.style.display).toBe("none");
+
+      await box.setChecked(true);
+
+      expect(dashboard(wrapper).element.style.display).toBe("");
+      // One-way: unticking would hide uploads already in flight.
+      expect(box.element.disabled).toBe(true);
+    });
+
+    it("makes the drop zone 40% shorter than the reads drop zone", () => {
+      wrapper = createWrapper({ additionalFiles: true });
+      expect(dashboardOptions().height).toBe(240);
+    });
+
+    it("leaves the reads uploader ungated and full height", () => {
+      wrapper = createWrapper({ allowedExtensions: [".fq.gz"] });
+
+      expect(
+        wrapper
+          .find('[data-testid="additional-files-acknowledgement"]')
+          .exists()
+      ).toBe(false);
+      expect(dashboard(wrapper).element.style.display).toBe("");
+      expect(dashboardOptions().height).toBe(400);
+    });
+
+    it("shows where reads go instead", () => {
+      wrapper = createWrapper({
+        additionalFiles: true,
+        readsLocationHint: "Reads go in Step 1 above.",
+      });
+      expect(wrapper.text()).toContain("Reads go in Step 1 above.");
+    });
+  });
+
+  describe("tus retries", () => {
+    const tusOptions = () => {
+      const call = mockUse.mock.calls.find(
+        (args) => args[1] && typeof args[1].endpoint === "string"
+      );
+      return call && call[1];
+    };
+
+    it("keeps one page under the API's 10-uploads-per-user quota", () => {
+      createWrapper();
+      // The run form has two uploaders.
+      expect(tusOptions().limit * 2).toBeLessThanOrEqual(10);
+    });
+
+    it("retries long enough to ride out an API restart", () => {
+      createWrapper();
+      const total = tusOptions().retryDelays.reduce((a, b) => a + b, 0);
+      expect(total).toBeGreaterThanOrEqual(5 * 60 * 1000);
+      expect(typeof tusOptions().onShouldRetry).toBe("function");
+    });
+
+    it("explains a quota refusal that outlasted every retry", () => {
+      wrapper = createWrapper();
+      const onUploadError = mockOn.mock.calls.find(
+        (args) => args[0] === "upload-error"
+      )[1];
+
+      onUploadError(
+        { name: "a.txt" },
+        new Error(
+          'tus: unexpected response while creating upload, response code: 429, response text: {"error":"limit"}'
+        )
+      );
+
+      expect(mockBuefy.dialog.alert).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Too many uploads in progress" })
+      );
+    });
+  });
 });
