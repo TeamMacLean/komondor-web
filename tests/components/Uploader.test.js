@@ -26,6 +26,7 @@ const mockSetOptions = vi.fn((options) => {
 const mockGetFiles = vi.fn().mockReturnValue([]);
 const mockCancelAll = vi.fn();
 const mockRemoveFile = vi.fn();
+const mockAddFile = vi.fn();
 const mockOn = vi.fn();
 const mockUse = vi.fn().mockReturnThis();
 
@@ -35,6 +36,7 @@ const createMockUppyInstance = () => {
     getFiles: mockGetFiles,
     cancelAll: mockCancelAll,
     removeFile: mockRemoveFile,
+    addFile: mockAddFile,
     on: mockOn,
     use: mockUse,
     opts: {
@@ -121,6 +123,7 @@ describe("Uploader.vue", () => {
     mockBuefy = {
       dialog: {
         alert: vi.fn(),
+        confirm: vi.fn(),
       },
     };
 
@@ -745,6 +748,88 @@ describe("Uploader.vue", () => {
       wrapper = createWrapper({ allowedExtensions: [".fq.gz"] }, emptyStore);
       expect(capturedOnBeforeFileAdded({ name: "a.fq.gz" })).toBe(true);
       expect(refreshLibraryTypes).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Generic formats in additional files", () => {
+    const nanopore = [
+      ".fast5.gz",
+      ".fastq.gz",
+      ".zip",
+      ".tar.gz",
+      ".tar",
+      ".gz",
+    ];
+    const zip = () => ({
+      name: "provider_report.zip",
+      type: "application/zip",
+      data: { fake: "blob" },
+      source: "Local",
+      meta: {},
+    });
+
+    it("accepts a .zip silently on a project or sample form", () => {
+      wrapper = createWrapper({
+        allowedExtensions: null,
+        additionalFiles: true,
+      });
+      expect(capturedOnBeforeFileAdded(zip())).toBe(true);
+      expect(mockBuefy.dialog.confirm).not.toHaveBeenCalled();
+    });
+
+    it("asks first when the run's library type accepts .zip as reads", () => {
+      wrapper = createWrapper({
+        allowedExtensions: null,
+        additionalFiles: true,
+        libraryTypeExtensions: nanopore,
+      });
+
+      expect(capturedOnBeforeFileAdded(zip())).toBe(false);
+      expect(mockBuefy.dialog.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Is this documentation?",
+          message: expect.stringContaining(".zip"),
+        })
+      );
+      expect(mockAddFile).not.toHaveBeenCalled();
+    });
+
+    it("adds the file once the user confirms, without asking again", () => {
+      wrapper = createWrapper({
+        allowedExtensions: null,
+        additionalFiles: true,
+        libraryTypeExtensions: nanopore,
+      });
+      const file = zip();
+      capturedOnBeforeFileAdded(file);
+
+      mockAddFile.mockImplementation((added) => {
+        // Uppy runs onBeforeFileAdded again for the re-added file.
+        expect(capturedOnBeforeFileAdded(added)).toBe(true);
+      });
+      mockBuefy.dialog.confirm.mock.calls[0][0].onConfirm();
+
+      expect(mockAddFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "provider_report.zip",
+          data: file.data,
+        })
+      );
+      expect(mockBuefy.dialog.confirm).toHaveBeenCalledTimes(1);
+      // The pass is single-use: the same file added later is asked about again.
+      expect(capturedOnBeforeFileAdded(file)).toBe(false);
+    });
+
+    it("escapes the file name in the dialog", () => {
+      wrapper = createWrapper({
+        allowedExtensions: null,
+        additionalFiles: true,
+        libraryTypeExtensions: nanopore,
+      });
+      capturedOnBeforeFileAdded({ ...zip(), name: "<img src=x>.zip" });
+      const { message } = mockBuefy.dialog.confirm.mock.calls[0][0];
+      expect(message).not.toContain("<img");
+      expect(message).toContain("&lt;img");
     });
   });
 

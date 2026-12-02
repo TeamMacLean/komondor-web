@@ -54,25 +54,50 @@ const longestMatch = (name, extensions) =>
     .sort((a, b) => b.length - a.length)[0] || null;
 
 /**
- * Why a file may not go in an additional files uploader, if it may not.
+ * General-purpose formats some library types (PacBio, Nanopore) accept as
+ * reads, but which are just as often documentation: a zipped provider report,
+ * a sample sheet in XML. Always allowed as additional files. On a run whose
+ * own library type accepts one of them, the user is asked to confirm first.
+ */
+export const GENERIC_EXTENSIONS = [".xml", ".zip", ".tar", ".tar.gz", ".gz"];
+
+/**
+ * What to do with a file added to an additional files uploader.
  * Case-insensitive: SAMPLE_R1.FQ.GZ is as much a read as sample_r1.fq.gz.
  * @param {string} fileName - The file's name.
- * @param {string[]} readExtensions - From readExtensionsFrom.
- * @param {string[]} checksumExtensions - Checksum extensions we accept.
- * @returns {{kind: "read"|"checksum", extension: string}|null} Null if allowed.
+ * @param {object} lists - What to check against.
+ * @param {string[]} lists.readExtensions - From readExtensionsFrom.
+ * @param {string[]} lists.checksumExtensions - Checksum extensions we accept.
+ * @param {string[]|null} [lists.libraryTypeExtensions] - The run's selected
+ *   library type's read extensions, when there is one.
+ * @returns {{action: "reject", kind: "read"|"checksum", extension: string}
+ *   |{action: "confirm", extension: string}|null} Null to accept silently.
  */
-export const additionalFileRejection = (
+export const checkAdditionalFile = (
   fileName,
-  readExtensions,
-  checksumExtensions
+  { readExtensions, checksumExtensions, libraryTypeExtensions }
 ) => {
   const name = String(fileName || "").toLowerCase();
 
   const checksum = longestMatch(name, checksumExtensions || []);
-  if (checksum) return { kind: "checksum", extension: checksum };
+  if (checksum) {
+    return { action: "reject", kind: "checksum", extension: checksum };
+  }
 
+  // Longest match first, so report.fastq.gz is a read (.fastq.gz), while
+  // report.txt.gz only matches .gz and falls to the generic rule below.
   const read = longestMatch(name, readExtensions || []);
-  if (read) return { kind: "read", extension: read };
+  if (read && !GENERIC_EXTENSIONS.includes(read)) {
+    return { action: "reject", kind: "read", extension: read };
+  }
 
-  return null;
+  const generic = longestMatch(name, GENERIC_EXTENSIONS);
+  if (!generic) return null;
+
+  const selected = (libraryTypeExtensions || []).map(normalise);
+  const clash = GENERIC_EXTENSIONS.filter(
+    (ext) => name.endsWith(ext) && selected.includes(ext)
+  ).sort((a, b) => b.length - a.length)[0];
+
+  return clash ? { action: "confirm", extension: clash } : null;
 };

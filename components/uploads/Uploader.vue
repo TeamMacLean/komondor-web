@@ -123,7 +123,7 @@ import { v4 as uuidv4 } from "uuid";
 import { CHECKSUM_EXTENSIONS } from "~/utils/constants";
 import {
   readExtensionsFrom,
-  additionalFileRejection,
+  checkAdditionalFile,
 } from "~/utils/additionalFiles";
 import {
   TUS_RETRY_DELAYS,
@@ -177,6 +177,15 @@ export default {
       type: Boolean,
       default: false,
     },
+    /**
+     * The run's selected library type's read extensions. An additional file
+     * of a generic type that library type also accepts as reads (.zip, .gz,
+     * ...) is allowed, but only after the user confirms it is not reads.
+     */
+    libraryTypeExtensions: {
+      type: Array,
+      default: null,
+    },
     /** Where the reads go instead, shown under the acknowledgement. */
     readsLocationHint: {
       type: String,
@@ -193,6 +202,8 @@ export default {
       confirmed: false,
       confirmedFiles: [],
       additionalFilesAcknowledged: false,
+      // Files the user confirmed are documentation, waiting to be re-added.
+      confirmedGenericFiles: [],
     };
   },
   computed: {
@@ -253,6 +264,60 @@ export default {
     }
   },
   methods: {
+    /**
+     * Asks before adding a generic file (.zip, .gz, ...) the run's library
+     * type also accepts as reads. onBeforeFileAdded cannot wait for an
+     * answer, so the file is refused, and re-added if the user confirms.
+     */
+    confirmGenericFile(file, extension) {
+      this.$buefy.dialog.confirm({
+        title: "Is this documentation?",
+        message: `This run's library type accepts <b>${extension}</b> files as raw reads. Additional files are only for documentation, such as a provider's report. ${this.escapeHtml(
+          this.readsLocationHint
+        )}<br><br>Add "<b>${this.escapeHtml(
+          file.name
+        )}</b>" as an additional file anyway?`,
+        confirmText: "Yes, it's documentation",
+        cancelText: "Cancel",
+        type: "is-warning",
+        hasIcon: false,
+        onConfirm: () => {
+          this.confirmedGenericFiles.push(file.data);
+          try {
+            this.uppyInstance.addFile({
+              name: file.name,
+              type: file.type,
+              data: file.data,
+              source: file.source,
+              meta: file.meta,
+            });
+          } catch (err) {
+            // Uppy shows its own message, e.g. for a duplicate file.
+            this.consumeConfirmedFile(file);
+          }
+        },
+      });
+    },
+    /** True, once, for a file the user just confirmed. */
+    consumeConfirmedFile(file) {
+      const index = this.confirmedGenericFiles.indexOf(file.data);
+      if (index === -1) return false;
+      this.confirmedGenericFiles.splice(index, 1);
+      return true;
+    },
+    escapeHtml(text) {
+      return String(text).replace(
+        /[&<>"']/g,
+        (c) =>
+          ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          }[c])
+      );
+    },
     storeLibraryTypes() {
       const store =
         this.$store || (this.$nuxt && this.$nuxt.context.store) || null;
@@ -302,18 +367,25 @@ export default {
           // Additional files uploader (no allowedExtensions): refuse raw
           // reads and checksum files. Everything else (.txt, .pdf, ...) is fine.
           else if (!currentAllowedExtensions) {
-            const rejection = additionalFileRejection(
-              currentFileName,
-              this.readExtensions,
-              CHECKSUM_EXTENSIONS
-            );
+            const verdict = checkAdditionalFile(currentFileName, {
+              readExtensions: this.readExtensions,
+              checksumExtensions: CHECKSUM_EXTENSIONS,
+              libraryTypeExtensions: this.libraryTypeExtensions,
+            });
 
-            if (rejection) {
+            if (verdict && verdict.action === "reject") {
               const what =
-                rejection.kind === "checksum"
+                verdict.kind === "checksum"
                   ? "a checksum file"
                   : "a raw read file";
-              errorMsg = `Upload cancelled - "${currentFileName}" is ${what} (${rejection.extension}), which can't go in Additional files. ${this.readsLocationHint}`;
+              errorMsg = `Upload cancelled - "${currentFileName}" is ${what} (${verdict.extension}), which can't go in Additional files. ${this.readsLocationHint}`;
+            } else if (
+              verdict &&
+              verdict.action === "confirm" &&
+              !this.consumeConfirmedFile(currentFile)
+            ) {
+              this.confirmGenericFile(currentFile, verdict.extension);
+              return false;
             }
           }
 

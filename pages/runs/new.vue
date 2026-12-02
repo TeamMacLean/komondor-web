@@ -272,6 +272,9 @@
         <Uploader
           ref="additionalUploader"
           additional-files
+          :library-type-extensions="
+            libraryTypeObject && libraryTypeObject.extensions
+          "
           reads-location-hint="Raw reads and their MD5 checksums go in Step 1 above."
           @upload-status-change="handleAdditionalUploadStatusChange"
         />
