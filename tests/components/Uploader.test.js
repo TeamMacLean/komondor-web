@@ -82,10 +82,13 @@ describe("Uploader.vue", () => {
   let store;
   let mockBuefy;
 
-  const createStore = () => {
+  const refreshLibraryTypes = vi.fn();
+
+  const createStore = (libraryTypes) => {
     return new Vuex.Store({
+      actions: { refreshLibraryTypes },
       state: {
-        libraryTypes: [
+        libraryTypes: libraryTypes || [
           {
             _id: "1",
             value: "Paired-end",
@@ -112,8 +115,8 @@ describe("Uploader.vue", () => {
     });
   };
 
-  const createWrapper = (propsData = {}) => {
-    store = createStore();
+  const createWrapper = (propsData = {}, { libraryTypes } = {}) => {
+    store = createStore(libraryTypes);
 
     mockBuefy = {
       dialog: {
@@ -591,34 +594,46 @@ describe("Uploader.vue", () => {
       expect(mockBuefy.dialog.alert).toHaveBeenCalled();
     });
 
-    it("should ACCEPT .md5 files (checksum files)", () => {
+    it("should REJECT .md5 files (checksum files)", () => {
       wrapper = createWrapper({ allowedExtensions: null });
 
       const mockFile = { name: "sample.fastq.gz.md5" };
       const result = capturedOnBeforeFileAdded(mockFile);
 
-      expect(result).toBe(true);
-      expect(mockBuefy.dialog.alert).not.toHaveBeenCalled();
+      expect(result).toBe(false);
+      expect(mockBuefy.dialog.alert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("checksum file"),
+        })
+      );
     });
 
-    it("should ACCEPT .sha256 files (checksum files)", () => {
+    it("should REJECT .sha256 files (checksum files)", () => {
       wrapper = createWrapper({ allowedExtensions: null });
 
       const mockFile = { name: "checksums.sha256" };
       const result = capturedOnBeforeFileAdded(mockFile);
 
-      expect(result).toBe(true);
-      expect(mockBuefy.dialog.alert).not.toHaveBeenCalled();
+      expect(result).toBe(false);
+      expect(mockBuefy.dialog.alert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("checksum file"),
+        })
+      );
     });
 
-    it("should ACCEPT .sha1 files (checksum files)", () => {
+    it("should REJECT .sha1 files (checksum files)", () => {
       wrapper = createWrapper({ allowedExtensions: null });
 
       const mockFile = { name: "checksums.sha1" };
       const result = capturedOnBeforeFileAdded(mockFile);
 
-      expect(result).toBe(true);
-      expect(mockBuefy.dialog.alert).not.toHaveBeenCalled();
+      expect(result).toBe(false);
+      expect(mockBuefy.dialog.alert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("checksum file"),
+        })
+      );
     });
 
     it("should ACCEPT .txt files (other file types)", () => {
@@ -659,6 +674,77 @@ describe("Uploader.vue", () => {
 
       expect(result).toBe(true);
       expect(mockBuefy.dialog.alert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Additional files guard without library types loaded", () => {
+    // The new sample form never loads library types. The guard used to need
+    // them, so it let everything through there: a user put
+    // A_L0_1_EKRN260046177-1A_23M3G3LT4_L3_2.fq.gz in a sample's additional
+    // files. These mount with an empty store, as that page does.
+    const emptyStore = { libraryTypes: [] };
+    const mountEmpty = () => {
+      const w = createWrapper({ allowedExtensions: null }, emptyStore);
+      w.vm.$nuxt.context.store.state.libraryTypes = [];
+      return w;
+    };
+
+    it("rejects the read that got through in production", () => {
+      wrapper = mountEmpty();
+
+      const result = capturedOnBeforeFileAdded({
+        name: "A_L0_1_EKRN260046177-1A_23M3G3LT4_L3_2.fq.gz",
+      });
+
+      expect(result).toBe(false);
+      expect(mockBuefy.dialog.alert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("raw read file"),
+        })
+      );
+    });
+
+    it.each([
+      "sample_R1.fastq.gz",
+      "sample.fastq",
+      "sample.fq",
+      "sample.cram",
+      "sample.bam",
+      "SAMPLE_R2.FQ.GZ",
+      "reads.md5",
+      "MD5SUMS.MD5",
+    ])("rejects %s", (name) => {
+      wrapper = mountEmpty();
+      expect(capturedOnBeforeFileAdded({ name })).toBe(false);
+    });
+
+    it.each(["README.txt", "sample_sheet.xlsx", "provider_report.pdf"])(
+      "accepts documentation such as %s",
+      (name) => {
+        wrapper = mountEmpty();
+        expect(capturedOnBeforeFileAdded({ name })).toBe(true);
+        expect(mockBuefy.dialog.alert).not.toHaveBeenCalled();
+      }
+    );
+
+    it("loads library types itself, so admin-added read formats are refused too", () => {
+      wrapper = mountEmpty();
+      expect(refreshLibraryTypes).toHaveBeenCalled();
+    });
+
+    it("refuses a read format an admin added to a library type", () => {
+      wrapper = createWrapper(
+        { allowedExtensions: null },
+        { libraryTypes: [{ value: "Odd", extensions: [".odd.reads"] }] }
+      );
+      expect(capturedOnBeforeFileAdded({ name: "x.odd.reads" })).toBe(false);
+      expect(refreshLibraryTypes).not.toHaveBeenCalled();
+    });
+
+    it("leaves the reads uploader to its own allowed extensions", () => {
+      wrapper = createWrapper({ allowedExtensions: [".fq.gz"] }, emptyStore);
+      expect(capturedOnBeforeFileAdded({ name: "a.fq.gz" })).toBe(true);
+      expect(refreshLibraryTypes).not.toHaveBeenCalled();
     });
   });
 

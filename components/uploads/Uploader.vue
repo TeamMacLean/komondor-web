@@ -122,6 +122,10 @@ import ThumbnailGenerator from "@uppy/thumbnail-generator";
 import { v4 as uuidv4 } from "uuid";
 import { CHECKSUM_EXTENSIONS } from "~/utils/constants";
 import {
+  readExtensionsFrom,
+  additionalFileRejection,
+} from "~/utils/additionalFiles";
+import {
   TUS_RETRY_DELAYS,
   shouldRetryTusError,
   isQuotaFullError,
@@ -197,19 +201,7 @@ export default {
       return !this.additionalFiles || this.additionalFilesAcknowledged;
     },
     readExtensions() {
-      const libraryTypes = JSON.parse(
-        JSON.stringify(this.$nuxt.context.store.state.libraryTypes)
-      );
-      const mappedExtensions = libraryTypes.map((t) => t.extensions);
-      function flatten(arr) {
-        return arr.reduce(function (flat, toFlatten) {
-          return flat.concat(
-            Array.isArray(toFlatten) ? flatten(toFlatten) : toFlatten
-          );
-        }, []);
-      }
-      const flatExtensions = flatten(mappedExtensions);
-      return flatExtensions;
+      return readExtensionsFrom(this.storeLibraryTypes());
     },
     allowedFileTypes() {
       // Only allow the specified extensions (no .md5 files)
@@ -249,8 +241,24 @@ export default {
   },
   mounted() {
     this.initUppy();
+    // The new sample and project forms never load library types, and the
+    // read check below needs them. Load them here rather than trust the page.
+    if (
+      !this.allowedExtensions &&
+      this.storeLibraryTypes().length === 0 &&
+      this.$store &&
+      typeof this.$store.dispatch === "function"
+    ) {
+      this.$store.dispatch("refreshLibraryTypes");
+    }
   },
   methods: {
+    storeLibraryTypes() {
+      const store =
+        this.$store || (this.$nuxt && this.$nuxt.context.store) || null;
+      const types = store && store.state && store.state.libraryTypes;
+      return Array.isArray(types) ? types : [];
+    },
     initUppy() {
       this.uppyInstance = new Uppy({
         debug: true,
@@ -291,36 +299,21 @@ export default {
               }
             }
           }
-          // If this is the additional files uploader (no allowedExtensions), prevent read files
-          // but allow checksum files (.md5, .sha256, .sha1) and other non-read files (.txt, .pdf, etc.)
-          else if (
-            !currentAllowedExtensions &&
-            this.readExtensions &&
-            this.readExtensions.length
-          ) {
-            const extensionStartIndex = currentFileName.indexOf(".");
+          // Additional files uploader (no allowedExtensions): refuse raw
+          // reads and checksum files. Everything else (.txt, .pdf, ...) is fine.
+          else if (!currentAllowedExtensions) {
+            const rejection = additionalFileRejection(
+              currentFileName,
+              this.readExtensions,
+              CHECKSUM_EXTENSIONS
+            );
 
-            if (extensionStartIndex !== -1) {
-              const extension = currentFileName.substring(extensionStartIndex);
-
-              // First check if it's a checksum file - always allow these
-              const isChecksumFile = CHECKSUM_EXTENSIONS.some((checksumExt) => {
-                return (
-                  extension === checksumExt || extension.endsWith(checksumExt)
-                );
-              });
-
-              if (!isChecksumFile) {
-                // Check if file matches any read file extension from any library type
-                const isReadFile = this.readExtensions.some((readExt) => {
-                  return extension === readExt || extension.endsWith(readExt);
-                });
-
-                if (isReadFile) {
-                  errorMsg =
-                    "Upload cancelled - we detect you are trying to add a read file to the additional files uploader. Read files should be uploaded in Step 1 above.";
-                }
-              }
+            if (rejection) {
+              const what =
+                rejection.kind === "checksum"
+                  ? "a checksum file"
+                  : "a raw read file";
+              errorMsg = `Upload cancelled - "${currentFileName}" is ${what} (${rejection.extension}), which can't go in Additional files. ${this.readsLocationHint}`;
             }
           }
 
