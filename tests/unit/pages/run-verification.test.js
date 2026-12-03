@@ -127,6 +127,7 @@ describe("run polling after ingest failures", () => {
       $buefy: { toast: { open: vi.fn() } },
       md5Status: { text: "Checksums Verified", type: "is-success" },
       stopPolling: vi.fn(),
+      startPolling: vi.fn(),
     };
   }
 
@@ -171,5 +172,116 @@ describe("run polling after ingest failures", () => {
     await RunPage.methods.fetchRunStatus.call(context);
 
     expect(context.stopPolling).toHaveBeenCalledOnce();
+  });
+});
+
+describe("authoritative queue state and retry polling", () => {
+  const run = {
+    _id: "run-1",
+    status: "pending",
+    md5VerificationStatus: "pending",
+    additionalFiles: [],
+  };
+  const contextFor = (updatedRun, ingest) => ({
+    ...RunPage.data(),
+    run,
+    $axios: {
+      get: vi.fn().mockResolvedValue({ data: { run: updatedRun, ingest } }),
+    },
+    $buefy: { toast: { open: vi.fn() } },
+    stopPolling: vi.fn(),
+    startPolling: vi.fn(),
+    md5Status: { text: "Checksum status", type: "is-light" },
+  });
+  it.each(["pending", "processing", "complete", "error"])(
+    "stops on mount and polling when the failed queue disagrees with Run.status=%s",
+    async (status) => {
+      const updated = { ...run, status };
+      const context = contextFor(updated, { status: "failed" });
+      RunPage.mounted.call({
+        ...context,
+        run: updated,
+        ingest: { status: "failed" },
+        storageDescription: { readOnly: false },
+      });
+      expect(context.startPolling).not.toHaveBeenCalled();
+      await RunPage.methods.fetchRunStatus.call(context);
+      expect(context.stopPolling).toHaveBeenCalledOnce();
+      expect(context.startPolling).not.toHaveBeenCalled();
+    }
+  );
+  it.each(["pending", "claimed"])(
+    "polls %s retries even with terminal run and checksum states",
+    async (status) => {
+      const updated = {
+        ...run,
+        status: "error",
+        md5VerificationStatus: "failed",
+      };
+      const context = contextFor(updated, { status });
+      RunPage.mounted.call({
+        ...context,
+        run: updated,
+        ingest: { status },
+        storageDescription: { readOnly: false },
+      });
+      expect(context.startPolling).toHaveBeenCalledOnce();
+      await RunPage.methods.fetchRunStatus.call(context);
+      expect(context.stopPolling).not.toHaveBeenCalled();
+    }
+  );
+  it("keeps active verification on mount despite terminal ingestion", () => {
+    const context = contextFor(run, null);
+    RunPage.mounted.call({
+      ...context,
+      run: { ...run, md5VerificationStatus: "in_progress" },
+      ingest: { status: "failed" },
+      storageDescription: { readOnly: false },
+    });
+    expect(context.startPolling).toHaveBeenCalledOnce();
+  });
+  it("starts polling after queuing and ignores GETs started before the retry", async () => {
+    let resolveGet;
+    const context = contextFor(run, null);
+    context.$axios.get.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGet = resolve;
+        })
+    );
+    const pending = RunPage.methods.fetchRunStatus.call(context);
+    RunPage.methods.retryQueued.call(context, {
+      status: "pending",
+      attempts: 0,
+    });
+    resolveGet({ data: { run, ingest: { status: "failed" } } });
+    expect(await pending).toBe(false);
+    expect(context.ingest.status).toBe("pending");
+    expect(context.startPolling).toHaveBeenCalledOnce();
+    expect(context.stopPolling).not.toHaveBeenCalled();
+  });
+  it("refreshes delivered attachment rows after a retry", async () => {
+    const context = contextFor(
+      {
+        ...run,
+        status: "complete",
+        md5VerificationStatus: "complete",
+        additionalFiles: [{ file: { originalName: "report.txt" } }],
+      },
+      { status: "done" }
+    );
+    await RunPage.methods.fetchRunStatus.call(context);
+    expect(context.additionalFiles[0].fileName).toBe("report.txt");
+  });
+  it("distinguishes pending from running checksums and stale run errors during retry", () => {
+    const badge = (status) =>
+      RunPage.computed.md5Status.call({
+        run: { ...run, status: "error", md5VerificationStatus: status },
+        ingest: { status: "pending" },
+        storageDescription: { readOnly: false },
+      });
+    expect(badge("pending").text).toBe("Checksum Verification Pending");
+    expect(badge("in_progress").text).toBe("Verifying Checksums...");
+    expect(badge("failed").text).toBe("Checksum Verification Failed");
   });
 });

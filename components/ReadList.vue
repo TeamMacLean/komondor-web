@@ -2,6 +2,10 @@
   <div>
     <div v-if="!reads || !reads.length">
       <p v-if="readOnly">No read files are recorded for this run.</p>
+      <p v-else-if="ingestFailed">
+        No read files are recorded for this run. Ingestion has stopped; review
+        the failure and correction options above.
+      </p>
       <p v-else>
         No read files found for this run. This may be because processing is
         still in progress.
@@ -105,7 +109,7 @@
                 read.destinationMd5
               }}</span>
               <span
-                v-else-if="runStatus === 'pending'"
+                v-else-if="verificationActive"
                 class="has-text-info is-italic"
               >
                 <b-icon
@@ -255,6 +259,14 @@ export default {
       type: String,
       default: null,
     },
+    verificationStatus: {
+      type: String,
+      default: null,
+    },
+    ingestFailed: {
+      type: Boolean,
+      default: false,
+    },
     archived: {
       type: Boolean,
       default: false,
@@ -265,6 +277,11 @@ export default {
     },
   },
   computed: {
+    verificationActive() {
+      if (this.verificationStatus)
+        return this.verificationStatus === "in_progress";
+      return !this.ingestFailed && this.runStatus === "pending";
+    },
     archiveStatus() {
       return this.archived ? archivedFileStatus(this.storage) : null;
     },
@@ -381,7 +398,7 @@ export default {
       }
 
       // 3. Run is processing and destination MD5 not yet calculated
-      if (!read.destinationMd5 && this.runStatus === "pending") {
+      if (!read.destinationMd5 && this.verificationActive) {
         if (this.readOnly) {
           return {
             icon: "minus-circle-outline",
