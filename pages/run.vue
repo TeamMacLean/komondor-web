@@ -375,6 +375,19 @@ export default {
           icon: "alert-circle",
         };
       }
+      if (
+        this.run.status === "error" &&
+        !(this.run.md5VerificationAttempts > 0) &&
+        !this.run.md5VerificationCompletedAt &&
+        !(this.run.rawFiles || []).some((read) => read.destinationMd5)
+      ) {
+        return {
+          show: true,
+          text: "File Ingest Failed — Checksums Not Run",
+          type: "is-danger",
+          icon: "alert-circle",
+        };
+      }
       if (this.run.md5VerificationStatus === "failed") {
         return {
           show: true,

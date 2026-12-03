@@ -316,6 +316,7 @@ import { describeStorage, storageReadOnlyMessage } from "~/utils/storageState";
 
 export default {
   name: "NewRun",
+  key: (route) => route.fullPath,
   components: {
     Uploader,
     HpcDirectoryFinder,

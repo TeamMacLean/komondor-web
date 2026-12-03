@@ -430,6 +430,8 @@ export default {
         .use(Tus, {
           endpoint: this.API_URL + "/uploads",
           resume: true,
+          // Completed upload URLs are single-use claims, not reusable blobs.
+          removeFingerprintOnSuccess: true,
           // Per uploader. The API allows each user 10 uploads in flight, and
           // the run form has two uploaders, so 10 each let one page exceed it.
           // Three parallel streams already fill a link; more only queue
@@ -624,6 +626,9 @@ export default {
     },
     clear() {
       this.fileCountError = null;
+      this.confirmed = false;
+      this.confirmedFiles = [];
+      this.confirmedGenericFiles = [];
       if (this.uppyInstance) {
         this.uppyInstance.cancelAll();
         this.uppyInstance.getFiles().forEach((file) => {

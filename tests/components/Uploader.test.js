@@ -181,6 +181,25 @@ describe("Uploader.vue", () => {
     }
   });
 
+  it("clears completed references before a consecutive submission", async () => {
+    wrapper = createWrapper();
+    await wrapper.setData({
+      confirmed: true,
+      confirmedFiles: [{ uploadName: "consumed" }],
+      confirmedGenericFiles: [{ uploadName: "consumed" }],
+    });
+    wrapper.vm.clear();
+    expect(wrapper.vm.confirmed).toBe(false);
+    expect(wrapper.vm.confirmedFiles).toEqual([]);
+    expect(wrapper.vm.confirmedGenericFiles).toEqual([]);
+    expect(mockCancelAll).toHaveBeenCalled();
+    expect(
+      mockUse.mock.calls.some(
+        ([, options]) => options?.removeFingerprintOnSuccess === true
+      )
+    ).toBe(true);
+  });
+
   describe("File Extension Validation - onBeforeFileAdded", () => {
     describe("CRAM library type", () => {
       const cramExtensions = [".cram", ".crai", ".fa", ".fasta", ".fai"];

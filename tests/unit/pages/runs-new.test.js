@@ -7,6 +7,12 @@ const localVue = createLocalVue();
 localVue.use(Vuex);
 
 describe("NewRun.vue", () => {
+  it("uses separate page instances when consecutive submissions change sample", () => {
+    expect(NewRun.key({ fullPath: "/runs/new?sample=one" })).not.toBe(
+      NewRun.key({ fullPath: "/runs/new?sample=two" })
+    );
+    expect(NewRun.watchQuery).toContain("sample");
+  });
   let wrapper;
   let store;
   let mockAxios;

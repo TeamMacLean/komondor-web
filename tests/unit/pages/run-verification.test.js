@@ -26,6 +26,23 @@ describe("run checksum status", () => {
       });
     }
   );
+  it("distinguishes an ingest failure before checksums ran", () => {
+    expect(
+      badge({
+        status: "error",
+        md5VerificationStatus: "failed",
+        md5VerificationAttempts: 0,
+        rawFiles: [{ MD5: "abc" }],
+      }).text
+    ).toBe("File Ingest Failed — Checksums Not Run");
+    expect(
+      badge({
+        status: "error",
+        md5VerificationStatus: "failed",
+        md5VerificationAttempts: 1,
+      }).text
+    ).not.toContain("Checksums Not Run");
+  });
   it("shows a successful verification normally", () => {
     expect(
       badge({
