@@ -228,6 +228,16 @@ import {
   isHpcCopyDeleted,
 } from "~/utils/storageState";
 
+function hasTerminalIngestFailure(run, ingest) {
+  // A failed attempt can leave the run in error while an automatic retry is
+  // pending. Only the queue can confirm that no further ingest is scheduled.
+  return (
+    run?.status === "error" &&
+    run.md5VerificationStatus === "pending" &&
+    ingest?.status === "failed"
+  );
+}
+
 export default {
   key: (route) => route.fullPath,
   components: {
@@ -273,6 +283,7 @@ export default {
 
       return {
         run: runData,
+        ingest: response.data.ingest || null,
         additionalFiles: additionalFiles,
         fileLocation: response.data.location || null,
       };
@@ -472,6 +483,7 @@ export default {
     if (
       !this.storageDescription.readOnly &&
       this.run &&
+      !hasTerminalIngestFailure(this.run, this.ingest) &&
       (["pending", "processing"].includes(this.run.status) ||
         this.run.md5VerificationStatus === "pending" ||
         this.run.md5VerificationStatus === "in_progress")
@@ -535,6 +547,7 @@ export default {
           this.run.md5VerificationStatus === "in_progress";
 
         this.run = updatedRun;
+        this.ingest = response.data.ingest || null;
 
         const updatedStorage =
           updatedRun.projectStorage ||
@@ -565,8 +578,13 @@ export default {
           });
         }
 
-        // Only stop polling when BOTH operations are finished (if they apply)
-        if (isNowComplete && isMd5NowComplete) {
+        // Failed ingest never starts its pending checksum check. A queued or
+        // claimed retry still needs polling, even while the run says error.
+        if (
+          isNowComplete &&
+          (isMd5NowComplete ||
+            hasTerminalIngestFailure(updatedRun, this.ingest))
+        ) {
           this.stopPolling();
         }
       } catch (err) {
