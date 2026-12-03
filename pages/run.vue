@@ -3,7 +3,7 @@
     <div class="container">
       <div v-if="run">
         <div class="title-wrapper">
-          <div class="is-flex is-align-items-center">
+          <div class="run-heading is-flex is-align-items-center">
             <h1 class="title mb-0">{{ run.name }}</h1>
             <b-tag
               v-if="md5Status.show"
@@ -82,15 +82,24 @@
           }}
         </p>
 
-        <div
-          v-if="run.status === 'error'"
-          class="notification is-danger is-light"
+        <RunIngestRecovery
+          :run="run"
+          :ingest="ingest"
+          :read-only="storageDescription.readOnly"
+          :library-type-extensions="libraryTypeExtensions"
+          :refresh="fetchRunStatus"
+          @queued="retryQueued"
+        />
+        <p
+          v-if="pollingError"
+          class="notification is-warning is-light"
+          role="alert"
         >
-          <b-icon icon="alert-circle-outline"></b-icon>
-          An error occurred during file processing or MD5 checksum validation.
-          Please review the raw file statuses below and contact a system
-          administrator for assistance.
-        </div>
+          {{ pollingError }}
+          <b-button size="is-small" @click="refreshPolling"
+            >Refresh status</b-button
+          >
+        </p>
 
         <div class="buttons-wrapper">
           <StorageDisabledAction
@@ -202,6 +211,8 @@
             :location="fileLocation"
             :allowed-extensions="libraryTypeExtensions"
             :run-status="run.status"
+            :verification-status="run.md5VerificationStatus"
+            :ingest-failed="ingest && ingest.status === 'failed'"
             :archived="isArchived"
             :read-only="storageDescription.readOnly"
           />
@@ -215,6 +226,8 @@
 <script>
 import AdditionalFileList from "../components/AdditionalFileList.vue";
 import ReadList from "../components/ReadList.vue";
+import RunIngestRecovery from "~/components/runs/RunIngestRecovery.vue";
+import { shouldPollRun, checksumsNeverStarted } from "~/utils/runIngest";
 import AddAccessionModal from "../components/AddAccessionModal.vue";
 import StorageBadge from "~/components/storage/StorageBadge.vue";
 import StorageDisabledAction from "~/components/storage/StorageDisabledAction.vue";
@@ -228,11 +241,30 @@ import {
   isHpcCopyDeleted,
 } from "~/utils/storageState";
 
+function runAdditionalFiles(data) {
+  const recorded = data.run.additionalFiles || [];
+  const names = recorded.map((entry) => entry.file?.originalName);
+  return Array.isArray(data.actualAdditionalFiles)
+    ? data.actualAdditionalFiles.map((fileName) => ({
+        fileName,
+        verified: names.includes(fileName),
+      }))
+    : recorded
+        .map((entry) => ({
+          _id: entry._id,
+          fileName: entry.file?.originalName,
+          verified: true,
+          archived: true,
+        }))
+        .filter((entry) => entry.fileName);
+}
+
 export default {
   key: (route) => route.fullPath,
   components: {
     AdditionalFileList,
     ReadList,
+    RunIngestRecovery,
     AddAccessionModal,
     StorageBadge,
     StorageReadOnlyNotice,
@@ -250,29 +282,11 @@ export default {
       });
       const runData = response.data.run;
 
-      // This logic compares DB records with actual files on disk.
-      // It's useful for detecting orphaned files but can be simplified if the API is the single source of truth.
-      const recordedAdditionalFiles = runData.additionalFiles || [];
-      const verifiedAdditionalFileNames = recordedAdditionalFiles.map(
-        (af) => af.file.originalName
-      );
-      const actualAdditionalFileNames = response.data.actualAdditionalFiles;
-      const additionalFiles = Array.isArray(actualAdditionalFileNames)
-        ? actualAdditionalFileNames.map((fileName) => ({
-            fileName,
-            verified: verifiedAdditionalFileNames.includes(fileName),
-          }))
-        : recordedAdditionalFiles
-            .map((additionalFile) => ({
-              _id: additionalFile._id,
-              fileName: additionalFile.file?.originalName,
-              verified: true,
-              archived: true,
-            }))
-            .filter((additionalFile) => additionalFile.fileName);
+      const additionalFiles = runAdditionalFiles(response.data);
 
       return {
         run: runData,
+        ingest: response.data.ingest || null,
         additionalFiles: additionalFiles,
         fileLocation: response.data.location || null,
       };
@@ -291,6 +305,10 @@ export default {
   data() {
     return {
       polling: null,
+      pollingError: "",
+      statusRequestVersion: 0,
+      statusFetchInFlight: false,
+      destroyed: false,
     };
   },
   computed: {
@@ -360,9 +378,16 @@ export default {
       }
     },
     md5Status() {
-      if (!this.run || !this.run.md5VerificationStatus) {
-        return { show: false };
+      if (!this.run) return { show: false };
+      if (this.ingest?.status === "failed" && checksumsNeverStarted(this.run)) {
+        return {
+          show: true,
+          text: "File Ingest Failed — Checksums Not Run",
+          type: "is-danger",
+          icon: "alert-circle",
+        };
       }
+      if (!this.run.md5VerificationStatus) return { show: false };
       const result = this.run.md5VerificationResult;
       const hasMismatch =
         result?.mismatches > 0 ||
@@ -376,10 +401,9 @@ export default {
         };
       }
       if (
+        !this.ingest &&
         this.run.status === "error" &&
-        !(this.run.md5VerificationAttempts > 0) &&
-        !this.run.md5VerificationCompletedAt &&
-        !(this.run.rawFiles || []).some((read) => read.destinationMd5)
+        checksumsNeverStarted(this.run)
       ) {
         return {
           show: true,
@@ -425,6 +449,12 @@ export default {
       }
       switch (this.run.md5VerificationStatus) {
         case "pending":
+          return {
+            show: true,
+            text: "Checksum Verification Pending",
+            type: "is-light",
+            icon: "clock-outline",
+          };
         case "in_progress":
           return {
             show: true,
@@ -472,14 +502,14 @@ export default {
     if (
       !this.storageDescription.readOnly &&
       this.run &&
-      (["pending", "processing"].includes(this.run.status) ||
-        this.run.md5VerificationStatus === "pending" ||
-        this.run.md5VerificationStatus === "in_progress")
+      shouldPollRun(this.run, this.ingest)
     ) {
       this.startPolling();
     }
   },
   beforeDestroy() {
+    this.destroyed = true;
+    this.statusRequestVersion++;
     this.stopPolling();
   },
   methods: {
@@ -509,10 +539,28 @@ export default {
         },
       });
     },
+    retryQueued(ingest) {
+      // Invalidate a GET started before the retry; it may still report failure.
+      this.statusRequestVersion++;
+      this.statusFetchInFlight = false;
+      this.ingest = ingest || { status: "pending", attempts: 0 };
+      this.run = { ...this.run, status: "pending", statusError: null };
+      this.startPolling();
+    },
+    async refreshPolling() {
+      if (await this.fetchRunStatus()) {
+        if (
+          !this.storageDescription.readOnly &&
+          shouldPollRun(this.run, this.ingest)
+        )
+          this.startPolling();
+      }
+    },
     startPolling() {
+      if (this.polling || this.destroyed) return;
       // Poll every 5 seconds
       this.polling = setInterval(() => {
-        this.fetchRunStatus();
+        if (!this.statusFetchInFlight) this.fetchRunStatus();
       }, 5000);
     },
     stopPolling() {
@@ -522,10 +570,16 @@ export default {
       }
     },
     async fetchRunStatus() {
+      const version = (this.statusRequestVersion =
+        (this.statusRequestVersion || 0) + 1);
+      this.statusFetchInFlight = true;
       try {
         const response = await this.$axios.get("/run", {
           params: { id: this.run._id },
         });
+        if (this.destroyed || version !== this.statusRequestVersion)
+          return false;
+        this.pollingError = "";
         const updatedRun = response.data.run;
         this.fileLocation = response.data.location || this.fileLocation;
 
@@ -535,6 +589,8 @@ export default {
           this.run.md5VerificationStatus === "in_progress";
 
         this.run = updatedRun;
+        this.additionalFiles = runAdditionalFiles(response.data);
+        this.ingest = response.data.ingest || null;
 
         const updatedStorage =
           updatedRun.projectStorage ||
@@ -543,7 +599,7 @@ export default {
           null;
         if (describeStorage(updatedStorage).readOnly) {
           this.stopPolling();
-          return;
+          return true;
         }
 
         const isNowComplete = ["complete", "error"].includes(updatedRun.status);
@@ -551,7 +607,11 @@ export default {
           updatedRun.md5VerificationStatus === "complete" ||
           updatedRun.md5VerificationStatus === "failed";
 
-        if (wasPending && isNowComplete) {
+        if (
+          wasPending &&
+          isNowComplete &&
+          !["pending", "claimed"].includes(this.ingest?.status)
+        ) {
           this.$buefy.toast.open({
             message: `Run file processing updated to: ${updatedRun.status}`,
             type: updatedRun.status === "complete" ? "is-success" : "is-danger",
@@ -565,13 +625,23 @@ export default {
           });
         }
 
-        // Only stop polling when BOTH operations are finished (if they apply)
-        if (isNowComplete && isMd5NowComplete) {
+        if (shouldPollRun(updatedRun, this.ingest)) {
+          this.startPolling();
+        } else {
           this.stopPolling();
         }
+        return true;
       } catch (err) {
+        if (this.destroyed || version !== this.statusRequestVersion)
+          return false;
         console.error("Polling error:", err);
-        this.stopPolling(); // Stop polling on error to avoid spamming requests
+        this.pollingError =
+          "Run status could not be refreshed. The last shown state may be out of date.";
+        this.stopPolling();
+        return false;
+      } finally {
+        if (version === this.statusRequestVersion)
+          this.statusFetchInFlight = false;
       }
     },
   },
@@ -586,6 +656,33 @@ export default {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.run-heading {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.run-heading .title {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  .title-wrapper {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .run-heading {
+    width: 100%;
+  }
+  .run-heading .title {
+    flex-basis: 100%;
+  }
+  .run-heading .tag {
+    margin-left: 0 !important;
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    padding: 0.4em 0.75em;
+  }
 }
 .buttons-wrapper {
   margin-bottom: 2rem;

@@ -25,6 +25,7 @@ const mockSetOptions = vi.fn((options) => {
 });
 const mockGetFiles = vi.fn().mockReturnValue([]);
 const mockCancelAll = vi.fn();
+const mockClose = vi.fn();
 const mockRemoveFile = vi.fn();
 const mockAddFile = vi.fn();
 const mockOn = vi.fn();
@@ -35,6 +36,7 @@ const createMockUppyInstance = () => {
     setOptions: mockSetOptions,
     getFiles: mockGetFiles,
     cancelAll: mockCancelAll,
+    close: mockClose,
     removeFile: mockRemoveFile,
     addFile: mockAddFile,
     on: mockOn,
@@ -179,6 +181,13 @@ describe("Uploader.vue", () => {
     if (wrapper) {
       wrapper.destroy();
     }
+  });
+
+  it("closes the uploader when its recovery panel is removed", () => {
+    wrapper = createWrapper();
+    wrapper.destroy();
+    wrapper = null;
+    expect(mockClose).toHaveBeenCalledOnce();
   });
 
   it("clears completed references before a consecutive submission", async () => {

@@ -263,6 +263,11 @@ export default {
       this.$store.dispatch("refreshLibraryTypes");
     }
   },
+  beforeDestroy() {
+    // Recovery panels can unmount immediately after a successful retry.
+    // Release Uppy listeners and in-flight work with the panel.
+    this.uppyInstance?.close();
+  },
   methods: {
     /**
      * Asks before adding a generic file (.zip, .gz, ...) the run's library
